@@ -794,7 +794,7 @@ function detonate(n){const p=n.pos,o=n.owner;
 /* ================= PARTIDA ================= */
 const G={state:'menu',time:0,round:0,gs:{P:0,E:0},timer:0,loss:{A:1,D:1},bomb:null,paused:false,over:false,exec:false,calls:{},liveT:0,half:1};
 const NAMES={P:['Brasa','Cobre','Trueno','Sable'],E:['Ancla','Faro','Marea','Coral','Bruma']};
-let spectIdx=0,vmKick=0,vmDraw=0,flashT=0,hurtA=0,hitmT=0,gainT=0,inspT=0;
+let bombCamT=0,spectIdx=0,vmKick=0,vmDraw=0,flashT=0,hurtA=0,hitmT=0,gainT=0,inspT=0;
 const bombMesh=(()=>{const g=new THREE.Group();const b=bx(.42,.16,.28,lam(0x3b3f33));b.position.y=.08;g.add(b);const p=bx(.18,.04,.12,lam(0x1b1d20));p.position.set(-.06,.18,0);g.add(p);const led=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),new THREE.MeshBasicMaterial({color:0xff2a1a}));led.position.set(.12,.18,.05);g.add(led);g.userData.led=led;g.traverse(o=>{if(o.isMesh)o.castShadow=true});g.visible=false;scene.add(g);return g})();
 const scoreOf=t=>{const a=agents.find(a=>a.team===t);return a?G.gs[a.group]:0};
 const halfLen=()=>OPT.mode?12:6,winAt=()=>OPT.mode?13:7;
@@ -1410,6 +1410,12 @@ function render(dt){
  camRoll+=((src===P?-lat*.0032:0)-camRoll)*Math.min(1,dt*8);
  P.punch=Math.max(0,(P.punch||0)-dt*.35);
  camera.rotation.y=src.yaw+py;camera.rotation.x=src.pitch+pu+(src===P?P.punch:0);camera.rotation.z=camRoll;
+ /* sin compañeros vivos y con la bomba plantada: cámara que gira alrededor de la bomba */
+ bombCamT=(!P.alive&&src===P&&G.bomb&&G.bomb.planted&&G.bomb.pos)?bombCamT+dt:0;
+ if(bombCamT>0){const bp=G.bomb.pos,ang=G.time*.25,tgt=[bp[0],bp[1]+.4,bp[2]];
+  const d0=[Math.sin(ang)*.82,.45,Math.cos(ang)*.82],L=Math.hypot(...d0),d=d0.map(v=>v/L);const r=Math.min(4.2,rayWorld(tgt,d,4.2).t-.4);
+  camera.position.set(tgt[0]+d[0]*Math.max(1.2,r),tgt[1]+d[1]*Math.max(1.2,r),tgt[2]+d[2]*Math.max(1.2,r));camera.rotation.z=0;camRoll=0;camera.lookAt(tgt[0],tgt[1],tgt[2]);
+  if(P.m)P.m.g.visible=true}
  if(shake>0){shake=Math.max(0,shake-dt*1.2);camera.position.x+=rnd(-1,1)*shake*.15;camera.position.y+=rnd(-1,1)*shake*.15}
  const z=src.zoom,d=src.w.d;const fov=z?(d.scope==='full'?(z===2?10:30):45):78;if(Math.abs(camera.fov-fov)>.1){camera.fov=fov;camera.updateProjectionMatrix()}
  setViewGun(src.w?src.w.k:null,src.team);
