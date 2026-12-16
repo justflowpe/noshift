@@ -740,7 +740,7 @@ function damage(v,base,att,head,d,pt,dist=0,melee=false,zone=0){
  if(v.hp<=0)kill(v,att,head,d)}
 function kill(v,att,head,d){v.alive=false;v.dieDir=v.hitDir||[Math.sin(v.yaw),Math.cos(v.yaw)];v.hp=0;v.deaths++;v.deadT=0;v.reload=null;v.planting=v.defusing=false;v.zoom=0;
  if(att&&att!==v){att.kills++;earn(att,d.kill??300)}
- feed(att,v,d,head);
+ feed(att,v,d,head);teamInfo(v,att);
  const best=v.slots[1]||v.slots[2];if(best)dropWeapon(best,v.pos,v.yaw);
  if(v.hasBomb)dropBomb(v);sfx('death',[v.pos.x,1,v.pos.z]);
  if(v.isPlayer){spectIdx=0;msg('Has caído','Clic para ver a otro compañero',2.5);vmHold.visible=false}
@@ -914,44 +914,86 @@ function teamBuy(team){const bots=agents.filter(a=>!a.isPlayer&&!a.remote&&a.tea
    buy(b,'helm');buy(b,'smoke');buy(b,'flash');if(b.money>800)buy(b,team==='A'?'molo':'inc');if(b.money>500)buy(b,'he');if(team==='D')buy(b,'kit')}
   else if(force){if(!has1)buy(b,b.money>=2400?cheap:smg);buy(b,'vest');if(b.money>300)buy(b,'flash')}
   else{if(b.money>=1500&&Math.random()<.3)buy(b,'p250');if(has1||b.money>3000)buy(b,'vest')}}}
-function planRound(){const site=Math.random()<.5?'A':'B';G.atkSite=site;const ri=Math.random()<.5?0:1;G.plan=[ROUTES[site][ri],ROUTES[site][1-ri]];
+function setPlan(site){G.atkSite=site;const ri=Math.random()<.5?0:1;G.plan=[ROUTES[site][ri],ROUTES[site][1-ri]]}
+function planRound(){
+ const attackers=agents.filter(a=>a.team==='A'&&!a.isPlayer&&!a.remote);
+ /* estrategia de ataque: rush en eco o a veces; ejecución con utilidad; default (control del mapa y decidir tarde) */
+ const avg=attackers.length?attackers.reduce((s,b)=>s+b.money,0)/attackers.length:0;const pistol=G.round===1||G.round===halfLen()+1;const eco=!pistol&&avg<1800&&G.loss.A<3;
+ const r=Math.random();G.strat=eco&&r<.4?'rush':r<.12?'rush':r<.55?'exec':'default';
+ G.execAt=G.strat==='rush'?1:G.strat==='exec'?rnd(16,28):rnd(30,48);G.contacts={A:0,B:0};G.chosenAt=undefined;G.siteChosen=G.strat!=='default';G.retake=null;G.lastSeen={A:-99,D:-99};G.pickupBy=null;
+ setPlan(Math.random()<.5?'A':'B');
  const roles=['A','A','B','B','M'].sort(()=>Math.random()-.5);let di=0,ai=0;
- const attackers=agents.filter(a=>a.team==='A'&&!a.isPlayer&&!a.remote);const nMain=Math.ceil(attackers.length*.6);
- for(const b of agents){if(b.isPlayer||b.remote)continue;b.path=null;b.route=[];b.goal=null;b.waitT=rnd(0,b.team==='A'?3:1);
+ const nMain=Math.ceil(attackers.length*.6);const lurker=attackers.length>=4&&G.strat!=='rush'&&Math.random()<.6?pick(attackers.filter(b=>!b.hasBomb)):null;
+ const other=G.atkSite==='A'?'B':'A';
+ for(const b of agents){if(b.isPlayer||b.remote)continue;b.path=null;b.route=[];b.goal=null;b.waitT=rnd(0,b.team==='A'?3:1);b.lurk=false;
   if(b.team==='D'){const r=roles[di++]||'M';b.role=r;const S=pick(DEFS[r]);setRoute(b,[freeSpot(...C2W(S.p),1.6)],C2W(S.w),'hold')}
+  else if(b===lurker){b.lurk=true;b.ri=1;const R=pick(ROUTES[other]);b.lurkR=R;setRoute(b,[freeSpot(...C2W(R.stage),2)],C2W(R.look),'stage')}
+  else if(G.strat==='default'&&!b.hasBomb){/* repartirse por el mapa para tomar control y buscar información */const all=[...ROUTES.A,...ROUTES.B];const R=all[(ai++)%all.length];b.ri=0;setRoute(b,[freeSpot(...C2W(R.stage),2)],C2W(R.look),'stage')}
   else{b.ri=b.hasBomb?0:(ai++<nMain-1?0:1);if(attackers.length<=2)b.ri=0;const R=G.plan[b.ri];setRoute(b,[freeSpot(...C2W(R.stage),2)],C2W(R.look),'stage')}}}
-function execute(){G.exec=true;for(const b of agents){if(b.isPlayer||b.remote||b.team!=='A'||!b.alive)continue;planExec(b)}}
+function execute(){G.exec=true;const atk=agents.filter(b=>!b.isPlayer&&!b.remote&&b.team==='A'&&b.alive);
+ const site=SITES[G.atkSite].c;atk.sort((x,y)=>Math.hypot(x.pos.x-site[0],x.pos.z-site[1])-Math.hypot(y.pos.x-site[0],y.pos.z-site[1]));let k=0;
+ for(const b of atk){if(b.goal&&(b.goal.task==='pickup'||b.goal.task==='escort'))continue;
+  if(b.lurk){b.waitT=rnd(5,9);setRoute(b,[...b.lurkR.exec.map(C2W),freeSpot(...site,7)],C2W(pick(POSTW[G.atkSite])),'hold');continue}
+  planExec(b);if(b.hasBomb)b.waitT=2.2;else{b.waitT=k===0?.9:1.3+k*.45;k++}}}
 function planExec(b){const R=G.plan[b.ri||0];const site=G.atkSite;
  if(b.nades.smoke&&Math.random()<.85)b.nadeQ.push({k:'smoke',to:C2W(R.smoke)});if(b.nades.flash&&Math.random()<.7)b.nadeQ.push({k:'flash',to:C2W(R.flash)});
  const pts=R.exec.map(C2W);
  if(b.hasBomb)setRoute(b,[...pts,freeSpot(...SITES[site].c,2.5)],null,'plant');
  else setRoute(b,[...pts,freeSpot(...SITES[site].c,7)],C2W(pick(POSTW[site])),'hold')}
 function planBot(b){if(b.isPlayer||b.remote)return;const bomb=G.bomb;
- if(b.team==='A'){if(bomb.state==='planted'){setRoute(b,[freeSpot(bomb.pos[0],bomb.pos[2],7)],C2W(pick(POSTW[bomb.site])),'hold');return}
+ if(b.team==='A'){if(bomb.state==='planted'){const ps=POSTW[bomb.site]||[[0,0]];const al=agents.filter(a=>a.team==='A'&&a.alive&&!a.isPlayer&&!a.remote);const i=Math.max(0,al.indexOf(b));const w=C2W(ps[i%ps.length]);
+   /* cubrirse cerca de la bomba, cada uno mirando una entrada distinta */const dx=w[0]-bomb.pos[0],dz=w[1]-bomb.pos[2],L=Math.hypot(dx,dz)||1,sd=i%2?3:-3;setRoute(b,[freeSpot(bomb.pos[0]+dx/L*2-dz/L*sd,bomb.pos[2]+dz/L*2+dx/L*sd,1.5)],w,'hold');return}
   if(b.hasBomb&&(G.exec||G.timer<60)){planExec(b);return}
   const R=G.plan[b.hasBomb?0:(b.ri||0)];if(b.hasBomb)b.ri=0;
   if(G.exec)planExec(b);else setRoute(b,[freeSpot(...C2W(R.stage),2)],C2W(R.look),'stage')}}
+/* director de equipo: reparte tareas que un bot solo no ve (bomba tirada, decidir punto, retomar en grupo) */
+function teamInfo(v,att){if(G.state!=='live')return;
+ for(const b of agents){if(b===v||!b.alive||b.team!==v.team||b.isPlayer||b.remote)continue;if(Math.hypot(b.pos.x-v.pos.x,b.pos.z-v.pos.z)<22&&att&&att.alive){b.lookAt=[att.pos.x,att.pos.z];b.lookT=2.5;b.alert=att;b.alertT=3}}
+ const r=regionOf(v.pos.x,v.pos.z);if(!r)return;if(v.team==='D')callRotate(r);else if(G.contacts&&G.contacts[r]!==undefined)G.contacts[r]+=3}
+function director(dt){G.dirT=(G.dirT||0)-dt;if(G.dirT>0||G.state!=='live')return;G.dirT=.25;
+ const bots=t=>agents.filter(a=>a.team===t&&a.alive&&!a.isPlayer&&!a.remote);const B=G.bomb;const db=a=>Math.hypot(a.pos.x-B.pos[0],a.pos.z-B.pos[2]);
+ /* bomba en el suelo: el atacante más cercano va por ella y otro lo cubre */
+ if(B.state==='dropped'){const atk=bots('A');let c=G.pickupBy;if(!c||!c.alive||!c.goal||c.goal.task!=='pickup'){c=null;G.pickupBy=null}
+  if(!c&&atk.length){atk.sort((x,y)=>db(x)-db(y));c=atk[0];G.pickupBy=c;c.waitT=0;c.lurk=false;setRoute(c,[[B.pos[0],B.pos[2]]],null,'pickup');
+   const e=atk[1];if(e&&db(e)<70&&!(e.goal&&e.goal.task==='escort')){e.waitT=.5;e.lurk=false;setRoute(e,[freeSpot(B.pos[0],B.pos[2],4)],[B.pos[0],B.pos[2]],'escort')}}}
+ else if(G.pickupBy||agents.some(a=>a.alive&&a.goal&&a.goal.task==='escort')){G.pickupBy=null;for(const a of bots('A'))if(a.goal&&(a.goal.task==='escort'||a.goal.task==='pickup'))planBot(a)}
+ /* ataque: control del mapa y decidir el punto según lo visto */
+ if(B.state!=='planted'&&!G.exec&&G.contacts){const atk=bots('A');
+  if(!G.siteChosen&&(G.liveT>G.execAt||G.timer<55)){G.siteChosen=true;const c=G.contacts;const site=c.A===c.B?G.atkSite:(c.A<c.B?'A':'B');setPlan(site);
+   for(const b of atk){if(b.lurk||(b.goal&&(b.goal.task==='pickup'||b.goal.task==='escort')))continue;b.ri=b.hasBomb?0:(Math.random()<.6?0:1);const R=G.plan[b.ri];setRoute(b,[freeSpot(...C2W(R.stage),2)],C2W(R.look),'stage')}
+   G.execAt=G.liveT+rnd(4,8);G.chosenAt=G.liveT}
+  else if(G.siteChosen){const st=atk.filter(b=>!b.lurk&&b.goal&&b.goal.task==='stage');const ready=st.length&&st.filter(b=>b.arrived).length>=Math.max(1,st.length-1);
+   if((G.strat==='rush'&&G.liveT>1)||(ready&&G.liveT>G.execAt)||(G.chosenAt!==undefined&&G.liveT>G.chosenAt+16)||G.timer<42)execute()}}
+ /* defensa con la bomba plantada: juntarse, entrar juntos y desactivar cuando esté despejado */
+ if(B.state==='planted'&&G.retake){const defs=bots('D');if(!defs.length)return;const need=(defs.some(d=>d.kit)?5:10)+3;
+  if(G.retake.phase==='gather'){const ready=defs.filter(d=>d.arrived||db(d)<17).length;
+   if(ready>=Math.min(defs.length,2)||B.t<need+8||G.time-G.retake.t0>14){G.retake.phase='go';defs.forEach((d,i)=>{d.waitT=i*.35;setRoute(d,[freeSpot(B.pos[0],B.pos[2],5)],[B.pos[0],B.pos[2]],'retake')})}}
+  else if(!defs.some(d=>d.goal&&d.goal.task==='defuse')){const clear=G.time-G.lastSeen.D>2.5;const near=defs.filter(d=>db(d)<10);
+   if((near.length&&clear)||B.t<need){const k=defs.slice().sort((x,y)=>((y.kit?1:0)-(x.kit?1:0))*25+db(x)-db(y))[0];k.waitT=0;setRoute(k,[[B.pos[0],B.pos[2]]],null,'defuse')}}}}
 function callRotate(site){if(G.calls[site]||G.bomb.state==='planted'||G.state!=='live')return;G.calls[site]=G.time;
  const defs=agents.filter(a=>a.team==='D'&&a.alive&&!a.isPlayer&&!a.remote&&a.role!==site);defs.sort((x,y)=>(x.role==='M'?-1:0)-(y.role==='M'?-1:0));
  defs.slice(0,2).forEach((d,i)=>{d.role=site;const S=pick(DEFS[site]);d.waitT=i*1.5;setRoute(d,[freeSpot(...C2W(S.p),2)],C2W(S.w),'hold')})}
+function gatherPoint(d,bp,dist){const path=findPath(d.pos.x,d.pos.z,bp[0],bp[2]);if(!path||!path.length)return null;let acc=0,prev=[bp[0],bp[2]];
+ for(let i=path.length-1;i>=0;i--){const q=path[i];acc+=Math.hypot(q[0]-prev[0],q[1]-prev[1]);prev=q;if(acc>=dist)return q}return null}
 function onPlanted(){const b=G.bomb;const defs=agents.filter(a=>a.team==='D'&&a.alive&&!a.isPlayer&&!a.remote);
- defs.sort((x,y)=>Math.hypot(x.pos.x-b.pos[0],x.pos.z-b.pos[2])-Math.hypot(y.pos.x-b.pos[0],y.pos.z-b.pos[2]));
- defs.forEach((d,i)=>{d.waitT=0;if(i===0)setRoute(d,[[b.pos[0],b.pos[2]]],null,'defuse');else setRoute(d,[freeSpot(b.pos[0],b.pos[2],5)],[b.pos[0],b.pos[2]],'retake')});
+ /* los defensores no entran uno por uno: se juntan fuera del punto y retoman en grupo */
+ G.retake={phase:'gather',t0:G.time};
+ defs.forEach(d=>{d.waitT=0;const g=gatherPoint(d,b.pos,15);if(g)setRoute(d,[freeSpot(g[0],g[1],1)],[b.pos[0],b.pos[2]],'gather');else{d.route=[];d.path=[];d.arrived=true;d.goal={watch:[b.pos[0],b.pos[2]],task:'gather'}}});
  for(const a of agents)if(a.team==='A'&&a.alive)planBot(a)}
 function replanBombChase(){const b=G.bomb;const atk=agents.filter(a=>a.team==='A'&&a.alive&&!a.isPlayer&&!a.remote);if(!atk.length)return;atk.sort((x,y)=>Math.hypot(x.pos.x-b.pos[0],x.pos.z-b.pos[2])-Math.hypot(y.pos.x-b.pos[0],y.pos.z-b.pos[2]));setRoute(atk[0],[[b.pos[0],b.pos[2]]],null,'pickup')}
 function canSee(b,t){const e=[b.pos.x,b.eyeY(),b.pos.z];return los(e,[t.pos.x,t.pos.y+1.55*t.hs,t.pos.z])||los(e,[t.pos.x,t.pos.y+1*t.hs,t.pos.z])}
 function findTarget(b){if(b.blindT>.6)return null;let best=null,bd=1e9;const f=dirFrom(b.yaw,0);
  for(const t of agents){if(!t.alive||t.team===b.team)continue;const dx=t.pos.x-b.pos.x,dz=t.pos.z-b.pos.z,d=Math.hypot(dx,dz);if(d>110)continue;
   const dot=(dx*f[0]+dz*f[2])/(d||1);if(dot<.34&&d>5&&b.alert!==t)continue;if(!canSee(b,t))continue;
-  t.spotT=G.time;if(d<bd){bd=d;best=t}}
- if(best&&b.team==='D'){const r=regionOf(best.pos.x,best.pos.z);if(r)callRotate(r)}
+  t.spotT=G.time;if(G.lastSeen)G.lastSeen[b.team]=G.time;if(d<bd){bd=d;best=t}}
+ if(best){const r=regionOf(best.pos.x,best.pos.z);if(b.team==='D'){if(r)callRotate(r)}else if(r&&G.contacts&&G.contacts[r]!==undefined)G.contacts[r]+=.15}
  return best}
 function botThrow(b,q,dt){const e=[b.pos.x,b.eyeY(),b.pos.z];const to=q.to.length===3?q.to:[q.to[0],0,q.to[1]];const ty=Math.atan2(-(to[0]-e[0]),-(to[2]-e[2]));b.yaw=turn(b.yaw,ty,6*dt);b.pitch=turn(b.pitch,.5,4*dt);if(Math.abs(angDiff(b.yaw,ty))>.08)return false;
  if(b.nades[q.k]){throwNade(b,q.k,lobVel(e,to));b.nades[q.k]--;syncSlots(b)}return true}
 function botThink(b,dt){
  if(!b.alive)return;const w=b.w;
  if(b.fireCd>0)b.fireCd-=dt;updateReload(b,dt);if(b.blindT>0)b.blindT-=dt;
- b.scanT=(b.scanT||0)-dt;if(b.scanT<=0){b.scanT=rnd(.1,.18);const t=findTarget(b);if(t!==b.target){if(t&&!b.target){b.seenT=0;b.react=DIFF.react*rnd(.7,1.4);b.aimHead=Math.random()<.22;b.shots=0;b.burstN=3+(Math.random()*5|0)}b.target=t;if(t&&b.alert===t)b.react*=.7}}
+ b.scanT=(b.scanT||0)-dt;if(b.scanT<=0){b.scanT=rnd(.1,.18);const t=findTarget(b);if(t!==b.target){if(!t&&b.target&&b.target.alive&&!b.defusing&&!b.planting&&!(b.goal&&/defuse|plant|pickup/.test(b.goal.task))){b.lookAt=[b.target.pos.x,b.target.pos.z];b.lookT=rnd(2,3.5);b.waitT=Math.max(b.waitT||0,rnd(.8,2))}if(t&&!b.target){b.seenT=0;b.react=DIFF.react*rnd(.7,1.4);b.aimHead=Math.random()<.22;b.shots=0;b.burstN=3+(Math.random()*5|0)}b.target=t;if(t&&b.alert===t)b.react*=.7}}
  if(b.alertT>0){b.alertT-=dt;if(b.alertT<=0)b.alert=null}
  if(b.target&&!b.target.alive)b.target=null;
  let mx=0,mz=0,spd=0;b.crouch=false;
@@ -1001,7 +1043,6 @@ function botThink(b,dt){
     if(lw){const ty=Math.atan2(-(lw[0]-b.pos.x),-(lw[1]-b.pos.z))+Math.sin(G.time*.7+b.pos.x)*.3;b.yaw=sturn(b.yaw,ty,3,dt,4)}
     b.pitch=turn(b.pitch,0,2*dt);if(Math.random()<dt*.1)b.holdCrouch=Math.random()<.35;b.crouch=!!b.holdCrouch;
     if(b.team==='D'&&b.lookT>0&&!b.usedNade&&Math.random()<dt*.6){const d=Math.hypot(b.lookAt[0]-b.pos.x,b.lookAt[1]-b.pos.z);const k=['inc','he'].find(k=>b.nades[k]);if(k&&d>8&&d<30){b.usedNade=true;b.nadeQ.push({k,to:[b.lookAt[0],0,b.lookAt[1]]})}}
-    if(g.task==='retake'&&G.bomb.state==='planted'&&Math.random()<dt*.25)setRoute(b,[[G.bomb.pos[0],G.bomb.pos[2]]],null,'defuse');
     if(b.team==='A'&&G.bomb.state!=='planted'&&G.timer<30&&!b.lateGo){b.lateGo=true;if(!G.exec)execute();else setRoute(b,[freeSpot(...SITES[G.atkSite].c,6)],C2W(pick(POSTW[G.atkSite])),'hold')}
    }
   }
@@ -1343,7 +1384,7 @@ function step(dt){
  G.time+=dt;
  if(G.state==='freeze'){G.timer-=dt;if(G.timer<=0){G.state='live';G.timer=ROUND;G.liveT=0;gmsg('¡Adelante!','',1)}}
  else if(G.state==='live'){G.liveT+=dt;if(G.bomb.state!=='planted'){G.timer-=dt;if(G.timer<=0)endRound('D','Se acabó el tiempo','time')}
-  if(!G.exec){const st=agents.filter(b=>!b.isPlayer&&b.alive&&b.team==='A'&&b.goal&&b.goal.task==='stage');if(st.length&&((st.every(b=>b.arrived)&&G.liveT>14)||G.timer<65))execute()}}
+  director(dt)}
  else if(G.state==='post'){G.timer-=dt;if(G.timer<=0&&!G.over)startRound()}
  if(P.alive)updatePlayer(dt);else{$('hint').style.display='none';$('prog').style.display='none'}
  for(const a of agents)if(!a.isPlayer){if(a.remote)remoteControl(a,dt);else botThink(a,dt)}
